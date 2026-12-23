@@ -79,11 +79,13 @@ def save_job(job: dict) -> dict:
     if current and load_status(Path(current["export"]))["state"] in ("running", "asking"):
         raise ValueError(msg("busy", job.get("lang")))
     problems = []
-    src, dst = Path(job.get("import") or ""), Path(job.get("export") or "")
+    src, dst = Path(job.get("import") or "").absolute(), Path(job.get("export") or "").absolute()
     if not job.get("import") or not src.is_dir():
         problems.append("import folder does not exist")
     if not job.get("export"):
         problems.append("export folder is empty")
+    elif dst.resolve() == src.resolve():
+        problems.append("请另选输出文件夹，避免覆盖原图" if job.get("lang") != "en" else "Choose a separate output folder to protect the originals")
     elif dst.exists() and not dst.is_dir():
         problems.append("export path must be a folder")
     mode = job.get("mode")
@@ -105,7 +107,7 @@ def save_job(job: dict) -> dict:
         problems.append("no images selected")
     if len(files) > BATCH_LIMIT:
         problems.append(f"a batch is at most {BATCH_LIMIT} images")
-    sizes = [int(s) for s in job.get("sizes", [64]) if int(s) in SIZES] or [64]
+    sizes = list(dict.fromkeys(int(s) for s in job.get("sizes", [64]) if int(s) in SIZES)) or [64]
     if problems:
         raise ValueError("; ".join(problems))
     clean = {
@@ -136,10 +138,13 @@ def set_status(export: Path, state: str, note: str = "") -> dict:
     if state not in ("waiting", "running", "asking", "done", "interrupted"):
         raise ValueError("state must be waiting, running, asking, done or interrupted")
     export.mkdir(parents=True, exist_ok=True)
+    folder = None
     if state in ("done", "interrupted"):
         job = load_job()
         if job and Path(job["export"]).resolve() == export.resolve():
-            export_images(job)
+            if state == "done" and scan_results(job)["done"] < len(job["files"]):
+                state = "interrupted"
+            folder = export_images(job)
     current = load_status(export)
     # `asking`: the assistant stopped for a human decision. Resuming with `running` keeps the
     # original start time, so the elapsed clock covers the whole batch.
@@ -147,6 +152,8 @@ def set_status(export: Path, state: str, note: str = "") -> dict:
     status = {"state": state, "updated": now(), "note": note,
               "started": started or (now() if state == "running" else current.get("started")),
               "finished": now() if state in ("done", "interrupted") else None}
+    if state in ("done", "interrupted"):
+        status["finished_dir"] = folder.name if folder else None
     status_path(export).write_text(json.dumps(status, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return status
 
@@ -171,8 +178,16 @@ def completed_image(job: dict, native: Path, preview: Path) -> bool:
             and preview.stat().st_mtime >= native.stat().st_mtime)
 
 
+def current_run(job: dict) -> dict:
+    started = load_status(Path(job["export"])).get("started")
+    if started and datetime.fromisoformat(started) > datetime.fromisoformat(job["created"]):
+        return dict(job, created=started)
+    return job
+
+
 def deliverable_images(job: dict) -> list[tuple[Path, str]]:
     """Only completed native PNGs and background-removed concepts; no work files/previews."""
+    job = current_run(job)
     export = Path(job["export"])
     files = []
     for stem in dict.fromkeys(Path(f).stem for f in job["files"]):
@@ -188,15 +203,22 @@ def deliverable_images(job: dict) -> list[tuple[Path, str]]:
     return files
 
 
-def export_images(job: dict) -> Path:
+def export_images(job: dict) -> Path | None:
     export = Path(job["export"]).resolve()
     if not export.is_dir():
         raise ValueError("export folder no longer exists")
+    files = deliverable_images(job)
+    if not files:
+        return None
     destination = export / FINISHED_DIR
+    index = 1
+    while destination.exists():
+        index += 1
+        destination = export / f"{FINISHED_DIR}-{index}"
     if export not in destination.resolve().parents:
         raise ValueError("finished images folder must stay inside the export folder")
-    destination.mkdir(exist_ok=True)
-    for source, name in deliverable_images(job):
+    destination.mkdir()
+    for source, name in files:
         target = destination / name
         if destination.resolve() not in target.resolve().parents:
             raise ValueError("finished image must stay inside the finished images folder")
@@ -204,11 +226,22 @@ def export_images(job: dict) -> Path:
     return destination
 
 
+def finished_folder(export: Path) -> Path:
+    name = load_status(export).get("finished_dir", FINISHED_DIR)
+    if not name:
+        raise ValueError("No finished images for this run")
+    folder = (export / name).resolve()
+    if folder.parent != export.resolve() or not folder.is_dir():
+        raise ValueError("Finished folder is missing")
+    return folder
+
+
 def scan_results(job: dict) -> dict:
     """What actually exists in the export folder, grouped by asset name, plus the newest file time.
     A size counts as finished when its @4x preview exists (that is what `render` writes last);
     the page displays the native PNG so CSS can scale it to any zoom without blur."""
     export = Path(job["export"])
+    job = current_run(job)
     stems = [Path(f).stem for f in job["files"]]
     report = load_report(export) if current_output(job, export / REPORT_NAME) else {}
     results, newest = {}, 0.0
@@ -427,7 +460,7 @@ class Handler(BaseHTTPRequestHandler):
                 if job is None:
                     raise ValueError("no job")
                 which = self._body().get("which", "export")
-                open_folder(Path(job["import"]) if which == "import" else export_images(job))
+                open_folder(Path(job["import"]) if which == "import" else finished_folder(Path(job["export"])))
                 self._json({"ok": True})
             else:
                 self.send_error(404)
@@ -467,8 +500,10 @@ def job_command(action: str, note: str) -> int:
         return 1
     state = {"start": "running", "ask": "asking", "done": "done", "stop": "interrupted"}[action]
     status = set_status(Path(job["export"]), state, note)
-    print(f"job {state}: {job['export']}" + (f" -- {note}" if note else ""))
-    return 0
+    print(f"job {status['state']}: {job['export']}" + (f" -- {note}" if note else ""))
+    if status.get("finished_dir"):
+        print("finished:", Path(job["export"]) / status["finished_dir"])
+    return 0 if status["state"] == state else 1
 
 
 if __name__ == "__main__":

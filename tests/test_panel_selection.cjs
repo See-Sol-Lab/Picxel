@@ -58,3 +58,9 @@ test('selection errors use the real English translation too', () => {
     vm.runInContext('lang="zh"', context);
   }
 });
+
+test('root paths stay absolute', () => {
+  const state = {mode:'single',files:[]};
+  assert.equal(merge(state,['C:/apple.png']).import,'C:/');
+  assert.equal(merge(state,['/apple.png']).import,'/');
+});

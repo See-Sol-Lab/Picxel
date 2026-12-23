@@ -15,6 +15,33 @@ from px import Grid
 
 
 class PipelineTests(unittest.TestCase):
+    def test_output_cannot_replace_another_reference(self):
+        self.make_job()
+        other = self.make_job("gem-32")
+        original = other.read_bytes()
+        with self.assertRaises(ValueError):
+            px.batch(self.root, self.root, "none", [32])
+        self.assertEqual(original, other.read_bytes())
+
+    def test_common_filenames_and_duplicate_sheet_ids(self):
+        self.make_job("红药瓶 (1)")
+        self.assertEqual(self.run_batch()[0], 0)
+        out = self.root / "out"
+        (out / "copy.pxg").write_bytes((out / "红药瓶 (1)-32.pxg").read_bytes())
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            px.build_sheet(out, out / "dist", 2)
+        self.assertFalse((out / "dist").exists())
+
+    def test_stable_subject_width_and_center(self):
+        for size in px.SIZES:
+            for width in (size-2, size-1, size+1, 2*size-4, 2*size-3, 2*size):
+                img = Image.new("RGBA", (width, width//2), "red")
+                result = px._import_image(img, size, "cup", "item", "custom", ["#ff0000"])
+                x, y, right, bottom = result.image().getbbox()
+                self.assertEqual((x, right), (1, size-1))
+                self.assertLessEqual(abs(y+bottom-size), 1)
+                self.assertAlmostEqual(bottom-y, (size-2)/2, delta=1)
+
     def test_supported_sizes_and_removed_tier(self):
         self.assertEqual(px.SIZES, (32, 64, 128))
         for n in px.SIZES:

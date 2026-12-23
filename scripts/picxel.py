@@ -253,8 +253,8 @@ def check(sheet: Sheet) -> tuple[list[str], list[str]]:
     """Return (errors, warnings). Errors block rendering."""
     errors: list[str] = []
     warnings: list[str] = []
-    if not re.fullmatch(r"[\w.-]+", sheet.name) or sheet.name in (".", ".."):
-        errors.append("name must be a filename-safe identifier (letters, digits, underscore, dot, hyphen)")
+    if not re.fullmatch(r"[\w. ()（）&#-]+", sheet.name) or sheet.name != sheet.name.strip() or not sheet.name.strip(". "):
+        errors.append("name must be a filename-safe identifier (letters, digits, underscore, dot, hyphen, spaces, parentheses, &, #)")
     if sheet.size not in SIZES:
         errors.append(f"size must be one of {SIZES}, got {sheet.size}")
     if sheet.kind not in KINDS:
@@ -430,6 +430,13 @@ def _square(img: Image.Image, size: int) -> Image.Image:
     img = img.crop(bbox)
     w, h = img.size
     block = max(1, math.ceil(max(w, h) / (size - 2)))
+    # Fit before voting: crossing a block boundary must not halve the subject.
+    # Nearest sampling keeps the original RGB values and alpha edges.
+    longest = (size - 2) * block
+    if max(w, h) != longest:
+        scale = longest / max(w, h)
+        w, h = max(1, round(w * scale)), max(1, round(h * scale))
+        img = img.resize((w, h), Image.Resampling.NEAREST)
     side = size * block
     canvas = Image.new("RGBA", (side, side))
     canvas.paste(img, ((side - w) // 2, (side - h) // 2))
@@ -829,6 +836,8 @@ def batch(src_dir: Path, out_dir: Path, provider: str, sizes: list[int] | None, 
     """One directory = one batch. Every <name>.anchor.json + sibling image becomes a base sheet
     (mosaic -> concept -> palette -> import -> smooth -> check -> render). The model-side
     erase-and-paint pass happens afterwards only where visual review requires it -- never here."""
+    if out_dir.resolve() == src_dir.resolve() or (provider != "none" and concept_dir and out_dir.resolve() == concept_dir.resolve()):
+        raise ValueError("Choose a separate output folder to protect references and concepts")
     anchors = sorted(src_dir.glob("*.anchor.json"))
     if not anchors:
         print(f"no *.anchor.json in {src_dir}")
@@ -976,8 +985,13 @@ def build_sheet(src_dir: Path, out_dir: Path, columns: int) -> None:
         sys.exit(f"no .pxg files in {src_dir}")
     sheets: list[Sheet] = []
     failed = 0
+    names = {}
     for f in files:
         s = load(f)
+        key = s.name.casefold()
+        if key in names:
+            raise ValueError(f"duplicate asset name {s.name}: {names[key]} and {f.name}")
+        names[key] = f.name
         errors, warnings = check(s)
         report(s, errors, warnings)
         if errors:

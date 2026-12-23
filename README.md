@@ -18,6 +18,12 @@ Picxel helps indie game developers redraw references as recognizable game assets
 
 Export transparent **32×32, 64×64 or 128×128 PNGs**, with up to 16 colors per sprite. Use single-image reveal previews or batches of up to 20 images, in an English or Chinese panel.
 
+## What changed
+
+A GPT model update prompted this round of improvements. Picxel keeps the same drawing workflow, with more consistent sprite sizing, better protection for source images, and separate folders for successive exports. Opening the finished folder now leaves hand edits intact.
+
+When you redraw the same reference, the image generation model used by GPT can affect expressions, textures, and which details survive. Even with an identical concept image, the updated scaling can slightly change the sprite’s footprint and edge pixels.
+
 ## Demo
 
 [![Picxel batch results: steak and wine glass at 128 and 64 pixels](docs/media/demo-preview-en.png)](https://www.youtube.com/watch?v=NKvPYOulPvI)

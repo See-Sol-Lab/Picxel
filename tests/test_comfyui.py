@@ -1,6 +1,7 @@
 """The ComfyUI bridge nodes, exercised with plain lists (no torch/numpy on the test machine)."""
 from pathlib import Path
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -17,6 +18,27 @@ def frame(w, h, rgb):
 
 
 class ComfyBridge(unittest.TestCase):
+    def test_relative_export_is_absolute(self):
+        previous = Path.cwd()
+        try:
+            os.chdir(self.root)
+            job = nodes.export_frames([frame(2, 2, (1,0,0))], Path("in"), "test", [32])
+        finally:
+            os.chdir(previous)
+        self.assertEqual(Path(job["export"]), self.root / "in" / "picxel-out")
+
+    def test_only_current_delivery_with_correct_dimensions(self):
+        out = self.root / "picxel-out"
+        folder = out / "成品图-2"
+        folder.mkdir(parents=True)
+        Image.new("RGBA", (128,128)).save(self.root / "cup-64.png")
+        Image.new("RGBA", (64,64)).save(folder / "cup-64.png")
+        (out / nodes.STATUS_NAME).write_text(json.dumps({"state":"done","finished_dir":folder.name}))
+        self.assertEqual(nodes.finished_pngs(self.root,64), [folder / "cup-64.png"])
+        Image.new("RGBA", (128,128)).save(folder / "cup-64.png")
+        with self.assertRaises(ValueError):
+            nodes.PicxelLoad().run(str(self.root), "64")
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)

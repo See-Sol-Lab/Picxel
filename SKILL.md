@@ -39,11 +39,11 @@ Installed skill metadata allows implicit invocation for matching tasks; explicit
 
 Single mode shows the source, available concept and pixel output, with an optional 5-second reveal/replay of delivered pixels. This is a presentation animation, not the model's internal stroke history. Save normal outputs as usual; do not add model calls, split drawing into artificial steps, or delay `job done` for the animation. Batch mode keeps the spinner.
 
-1. `job show` prints the job (import, export, files, sizes). Take paths and options from it instead of asking again.
+1. `job show` prints the job (import, export, files, sizes). Use its paths and sizes. Keep the export folder separate from references and concept inputs. Use a fresh work folder if an earlier run has work files the user wants to keep.
 2. `job start` right before the first batch/refine step; the page shows one spinner with elapsed time.
 3. Work as usual, writing every final `<name>-<size>.png` / `@4x.png` into the export folder (`batch ... -o <export>`; refined sheets rendered there too). Generate one asset at a time.
 4. `job ask --note "what you need"` whenever you stop to wait for the user (a question in chat): the page drops the spinner and says it is waiting for them; `job start` again when you resume (the clock keeps running from the original start).
-5. `job done` at the end (automatically copies clean concepts and completed native PNGs into the image-only `成品图/` subfolder), or `job stop --note "why"` when you must stop early (quota, a failed asset you will not retry). Never leave it running: the page then shows cards for what exists and says "interrupted", which is what the user wants to see. The page also reads `batch-report.json` in the export folder to explain missing sizes and show check warnings, so keep `batch -o <export>` pointed there.
+5. `job done` at the end (collects clean concepts and completed native PNGs in a fresh image-only folder such as `成品图/` or `成品图-2/`), or `job stop --note "why"` when you must stop early (quota, a failed asset you will not retry). Never leave it running: the page then shows cards for what exists and says "interrupted", which is what the user wants to see. Check the exit code: missing sizes mark the job interrupted. Link the exact `finished:` directory printed by the command. Never copy over earlier deliveries. The page also reads `batch-report.json` in the export folder to explain missing sizes and show check warnings, so keep `batch -o <export>` pointed there.
 
 ## Efficient operations
 

@@ -236,7 +236,7 @@ function pathLine(el,full,fallback,extra){
 function refreshSide(){
   $("#pickFiles").textContent=ui.mode==="batch"&&ui.files.length?t("pickMore"):t("pick");
   pathLine($("#importPath"),ui.import,t("importHint"),ui.files.length>1?t("count")(ui.files.length):ui.files.length===1?`（${ui.files[0]}）`:"");
-  pathLine($("#exportPath"),ui.export,t("exportHint"),"");
+  pathLine($("#exportPath"),ui.export||ui.saved?.export,t("exportHint"),"");
   $("#modeSingle").classList.toggle("on",ui.mode==="single");$("#modeBatch").classList.toggle("on",ui.mode==="batch");
   document.querySelectorAll("#sizes button").forEach(b=>b.classList.toggle("on",ui.sizes.includes(+b.dataset.s)));
   $("#newJob").hidden=!ui.saved;
@@ -253,9 +253,13 @@ function refreshSide(){
 function mergePickedImages(current,paths){
   if(!paths.length)return {import:current.import,files:[...current.files]};
   const selected=(current.mode==="single"?paths.slice(0,1):paths).map(p=>p.replace(/\\/g,"/"));
-  const folder=selected[0].slice(0,selected[0].lastIndexOf("/"));
+  const parent=p=>{
+    const i=p.lastIndexOf("/");
+    return p.slice(0,i===0||(i===2&&p[1]===":")?i+1:i);
+  };
+  const folder=parent(selected[0]);
   const windows=/^(?:[a-z]:\/|\/\/)/i.test(folder), key=s=>windows?s.toLowerCase():s;
-  if(selected.some(p=>key(p.slice(0,p.lastIndexOf("/")))!==key(folder)))throw Error(t("errSameFolder"));
+  if(selected.some(p=>key(parent(p))!==key(folder)))throw Error(t("errSameFolder"));
   const append=current.mode==="batch"&&current.files.length>0;
   if(append&&key(current.import.replace(/\\/g,"/"))!==key(folder))throw Error(t("errOtherFolder"));
   const files=[],seen=new Set();
@@ -269,7 +273,7 @@ async function save(selection={}){
   const selected={...ui,...selection};
   if(!selected.import)return;
   err("");
-  const r=await api("/api/job",{import:selected.import,export:ui.export||selected.import+"/picxel-out",mode:ui.mode,files:selected.files,sizes:ui.sizes});
+  const r=await api("/api/job",{import:selected.import,export:selected.export||selected.import.replace(/\/$/,"")+"/picxel-out",mode:ui.mode,files:selected.files,sizes:ui.sizes});
   if(r.error){err(r.error);return}
   Object.assign(ui,selection);ui.files=r.job.files;ui.saved=r.job;refreshSide();poll();
 }
@@ -279,13 +283,20 @@ $("#pickFiles").onclick=async()=>{
     if(r.paths.length)await save(mergePickedImages(ui,r.paths));
   }catch(e){err(e.message)}finally{button.disabled=!!last&&["running","asking"].includes(last.status?.state)}
 };
-$("#pickExport").onclick=async()=>{const r=await api("/api/pick",{kind:"dir"});if(r.error)return err(r.error);if(r.paths[0]){ui.export=r.paths[0];save()}};
+$("#pickExport").onclick=async()=>{
+  const r=await api("/api/pick",{kind:"dir"});
+  if(r.error)return err(r.error);
+  if(!r.paths[0])return;
+  if(ui.import)await save({export:r.paths[0]});
+  else{ui.export=r.paths[0];refreshSide()}
+};
 $("#modeSingle").onclick=()=>{ui.mode="single";save();refreshSide()};
 $("#modeBatch").onclick=()=>{ui.mode="batch";save();refreshSide()};
 document.querySelectorAll("#sizes button").forEach(b=>b.onclick=()=>{const s=+b.dataset.s;ui.sizes=ui.sizes.includes(s)?ui.sizes.filter(x=>x!==s):[...ui.sizes,s].sort((a,b)=>a-b);if(!ui.sizes.length)ui.sizes=[64];save();refreshSide()});
 $("#newJob").onclick=async()=>{
-  if(last&&last.status.state==="running"&&!confirm(t("confirmClear")))return;
-  await api("/api/clear");ui={import:"",export:"",files:[],mode:"single",sizes:[64],saved:null};
+  if(last&&["running","asking"].includes(last.status.state)&&!confirm(t("confirmClear")))return;
+  const result=await api("/api/clear");if(result.error)return err(result.error);
+  ui={import:"",export:"",files:[],mode:"single",sizes:[64],saved:null};
   last=null;refreshSide();render({job:null});
 };
 
@@ -418,7 +429,8 @@ function render(st){
     html+=`<div class="banner">${ok?`<span class="pill ok">${esc(t("okPill")(st.done,st.total))}</span>`:`<span class="pill warn">${esc(t("interruptedPill")(st.done,st.total))}</span>`}`;
     if(st.status.note)html+=`<span class="pill">${esc(st.status.note)}</span>`;
     if(st.elapsed!=null)html+=`<span class="pill">${esc(t("elapsedPill")(fmt(st.elapsed),st.status.finished?clock(st.status.finished):""))}</span>`;
-    html+=`<button id="openBtn">${esc(t("openFinished"))}</button></div>`;
+    if(st.status.finished_dir!==null)html+=`<button id="openBtn">${esc(t("openFinished"))}</button>`;
+    html+="</div>";
   }
   if(st.job.mode==="single")html+=`<div id="singleHost"></div>`;
   for(const [name,r] of Object.entries(st.results))html+=assetBlock(st,name,r);

@@ -21,7 +21,7 @@ C: #ffffff
 
 色号 `A`–`P`，`.` 透明；使用的色号必须声明。`palette` 为 `db32`、`custom` 或 `.pal` 路径。`.pal` 每行一个小写 `#rrggbb`，图纸可相对自身目录引用；颜色必须属于指定色板。相关素材可共享色板。
 
-`item` / `sprite` 四角透明且主体非空；导入高分辨率素材保留至少一目标像素边距，原生尺寸导入保留已有布局。`tile` 接缝色差、透明像素和 8 邻域孤点发出警告。格式校验不代表美术验收。
+`item` / `sprite` 四角透明且主体非空；非原生尺寸导入按透明轮廓裁切，等比居中，长边对齐目标尺寸减 2 的投票范围，四周至少留一格。采样用最近邻，不引入新颜色。原生尺寸导入保留已有布局，地砖不裁边。`tile` 接缝色差、透明像素和 8 邻域孤点发出警告。格式校验不代表美术验收。
 
 ## 制作
 
@@ -55,11 +55,13 @@ Python 不调用对话工具，也不启动 Codex / Claude 子进程。
 
 界面中英双语：文案表在 `panel.html` 内，语言存 `localStorage`，默认按 `navigator.language`；每个 POST 带 `lang`，服务端只翻译人会看到的几句（任务未结束的拒绝、手动结束的备注、文件对话框标题），`missing_code` / `missing_detail` 由页面翻译，`missing` 保留中文给 `job show` 与测试。任务写入 `~/.picxel/current-job.json`；`job show / start / ask / done / stop --note` 管理状态。`asking` 用于等待用户在对话中澄清，恢复时保留起始时刻。新任务的无产物等待时间不早于本次开始时刻，不沿用旧 PNG 的时间。批量生成时转圈；单张显示原图、效果图与已有像素成品，提供约 5 秒的色块显现演示，可跳过和重播，不代表模型内部落笔顺序，不影响生成与导出。
 
-完成或中断后展示真实产物、缺失原因、底稿失败和面部复核状态（`(warn)` 类校验提示只留在报告里，不上面板）。卡片等大正方形，顺序为效果图、128、64、32，对比层支持 1/2/4/8 倍。不提供下载（产物都在本机），「打开成品图」打开成品文件夹；`job done` 将效果图及原尺寸 PNG 整理到「成品图」。`/api/clear` 清空任务设置，保留图片；导出目录不存在时直接提示。
+完成或中断后展示真实产物、缺失原因、底稿失败和面部复核状态（`(warn)` 类校验提示只留在报告里，不上面板）。卡片等大正方形，顺序为效果图、128、64、32，对比层支持 1/2/4/8 倍。不提供下载（产物都在本机），「打开成品图」只打开目录。完成或中断时整理本轮效果图及原尺寸 PNG，首次使用「成品图」，已存在则使用「成品图-2」等新目录。状态文件的 `finished_dir` 指向本轮目录，没有产物时为 null。新一轮从本次开始时间算起，等待用户后继续则沿用原起点。尺寸不齐时 `job done` 记为中断并返回非零。`/api/clear` 清空任务设置，保留图片；导出目录不存在时直接提示。
+
+导出目录须与原图目录和生图结果输入目录分开。名称允许中文、空格、中英文圆括号、& 和 #。图集打包前按不区分大小写的内部名称检查重复，冲突时列出两份图纸。
 
 ## ComfyUI 节点
 
-`comfyui/` 提供 `PicxelExport` 与 `PicxelLoad` 两个节点（`NODE_CLASS_MAPPINGS`），只依赖 Pillow。导出节点把 IMAGE 批（≤20）按 `<前缀>.png` / `<前缀>-NN.png` 存为 RGBA（MASK 取反为 alpha），写 `~/.picxel/current-job.json`（字段与 `save_job` 一致：import / export=`<folder>/picxel-out` / mode / files / sizes / created）并在导出目录写 `waiting` 状态；当前任务为 `running` / `asking` 时拒绝。载入节点按尺寸读 `<stem>-<size>.png`，优先「成品图」目录，返回 IMAGE、MASK（1 = 透明）和文件名。节点不 import `picxel.py`，不执行任何像素化步骤。
+`comfyui/` 提供 `PicxelExport` 与 `PicxelLoad` 两个节点（`NODE_CLASS_MAPPINGS`），只依赖 Pillow。导出节点把 IMAGE 批（≤20）按 `<前缀>.png` / `<前缀>-NN.png` 存为 RGBA（MASK 取反为 alpha），写 `~/.picxel/current-job.json`（字段与 `save_job` 一致：import / export=`<folder>/picxel-out` / mode / files / sizes / created）并在导出目录写 `waiting` 状态；当前任务为 `running` / `asking` 时拒绝。载入节点按尺寸读 `<stem>-<size>.png`，根据状态文件读取本轮成品目录并校验真实尺寸，返回 IMAGE、MASK（1 = 透明）和文件名。节点不 import `picxel.py`，不执行任何像素化步骤。
 
 ## 批量与验收
 

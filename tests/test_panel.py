@@ -20,6 +20,37 @@ import panel
 
 
 class PanelFiles(unittest.TestCase):
+    def test_protect_sources_and_keep_each_delivery_separate(self):
+        settings = {"import": str(self.src), "export": str(self.dst), "files": ["a.png"], "mode": "single"}
+        with self.assertRaises(ValueError):
+            panel.save_job(dict(settings, export=str(self.src)))
+        for size in (64, 32):
+            panel.save_job(dict(settings, sizes=[size]))
+            for tail in ("", "@4x"):
+                Image.new("RGBA", (size, size)).save(self.dst / f"a-{size}{tail}.png")
+            panel.set_status(self.dst, "done")
+            folder = panel.finished_folder(self.dst)
+            self.assertEqual([p.name for p in folder.iterdir()], [f"a-{size}.png"])
+            if size == 64:
+                edited = folder / "a-64.png"
+                edited.write_bytes(b"user edit")
+                self.assertEqual((panel.finished_folder(self.dst) / edited.name).read_bytes(), b"user edit")
+        self.assertEqual(edited.read_bytes(), b"user edit")
+
+    def test_restart_does_not_deliver_previous_run(self):
+        job = panel.save_job({"import": str(self.src), "export": str(self.dst), "files": ["a.png"], "mode": "single"})
+        for suffix in ("", "@4x"):
+            Image.new("RGBA", (64, 64)).save(self.dst / f"a-64{suffix}.png")
+        panel.set_status(self.dst, "done")
+        with mock.patch.object(panel, "now", return_value=(datetime.now(timezone.utc)+timedelta(seconds=1)).isoformat()):
+            panel.set_status(self.dst, "running")
+            self.assertEqual(panel.scan_results(job)["done"], 0)
+            self.assertFalse(panel.deliverable_images(job))
+            self.assertEqual(panel.job_command("done", ""), 1)
+            self.assertEqual(panel.load_status(self.dst)["state"], "interrupted")
+            with self.assertRaises(ValueError):
+                panel.finished_folder(self.dst)
+
     def test_output_just_before_new_task_is_not_current(self):
         job = panel.save_job({"import": str(self.src), "export": str(self.dst), "mode": "single", "files": ["a.png"], "sizes": [64]})
         image = self.dst / "a.concept.png"
@@ -93,6 +124,15 @@ class PanelFiles(unittest.TestCase):
             self.assertEqual(request("POST", "/api/clear", "[]", {"Content-Type": "application/json"})[0], 400)
             self.assertIsNotNone(panel.load_job())
             origin = f"http://127.0.0.1:{server.server_port}"
+            for tail in ("", "@4x"):
+                Image.new("RGBA", (64, 64)).save(self.dst / f"fruit & cream #1-64{tail}.png")
+            panel.set_status(self.dst, "done")
+            edited = panel.finished_folder(self.dst) / "fruit & cream #1-64.png"
+            edited.write_bytes(b"edited")
+            with mock.patch.object(panel, "open_folder") as opened:
+                self.assertEqual(request("POST", "/api/open", "{}", {"Content-Type": "application/json", "Origin": origin})[0], 200)
+                opened.assert_called_once_with(edited.parent)
+            self.assertEqual(edited.read_bytes(), b"edited")
             self.assertEqual(request("POST", "/api/clear", "{}", {"Content-Type": "application/json", "Origin": origin})[0], 200)
             self.assertIsNone(panel.load_job())
         finally:

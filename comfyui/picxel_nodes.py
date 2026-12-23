@@ -108,7 +108,7 @@ def export_frames(frames, folder: Path, name: str, sizes: list[int], masks=None)
     busy = current_job_busy()
     if busy:
         raise ValueError(busy)
-    folder = Path(folder).expanduser()
+    folder = Path(folder).expanduser().absolute()
     if folder.exists() and not folder.is_dir():
         raise ValueError(f"导出位置不是文件夹：{folder}")
     folder.mkdir(parents=True, exist_ok=True)
@@ -132,11 +132,24 @@ def export_frames(frames, folder: Path, name: str, sizes: list[int], masks=None)
 
 def finished_pngs(folder: Path, size: int, name: str = "") -> list[Path]:
     """`<stem>-<size>.png` files, preferring the panel's 成品图 folder when it exists."""
-    folder = Path(folder).expanduser()
-    candidates = [folder / FINISHED_DIR, folder, folder / "picxel-out" / FINISHED_DIR, folder / "picxel-out"]
+    folder = Path(folder).expanduser().resolve()
+    out = folder / "picxel-out"
+    export = folder if (folder / STATUS_NAME).is_file() else out
+    candidates = [folder / FINISHED_DIR, out / FINISHED_DIR, out, folder]
+    if (export / STATUS_NAME).is_file():
+        status = json.loads((export / STATUS_NAME).read_text(encoding="utf-8"))
+        if status.get("state") not in ("done", "interrupted"):
+            return []
+        name_dir = status.get("finished_dir", FINISHED_DIR)
+        if not name_dir:
+            return []
+        current = (export / name_dir).resolve()
+        if current.parent != export.resolve():
+            raise ValueError("成品目录无效")
+        candidates = [current]
     for base in candidates:
         if base.is_dir():
-            found = sorted(p for p in base.glob(f"*-{size}.png") if "@" not in p.name and (not name or p.name.startswith(name)))
+            found = sorted(p for p in base.glob(f"*-{size}.png") if p.is_file() and (not name or p.name.startswith(name)))
             if found:
                 return found
     return []
@@ -196,7 +209,14 @@ class PicxelLoad:
         paths = finished_pngs(Path(folder), int(size), name)
         if not paths:
             raise ValueError(f"{folder} 里没有 {size}×{size} 的成品 PNG（Picxel 画完了吗？）")
-        frames, masks = zip(*(pil_to_image(Image.open(p)) for p in paths))
+        frames, masks = [], []
+        for path in paths:
+            with Image.open(path) as img:
+                if img.size != (int(size), int(size)):
+                    raise ValueError(f"{path.name} 实际尺寸 {img.width}×{img.height}，需要 {size}×{size}")
+                frame, mask = pil_to_image(img)
+                frames.append(frame)
+                masks.append(mask)
         return (_tensor(list(frames)), _tensor(list(masks)), ", ".join(p.name for p in paths))
 
 
